@@ -1,18 +1,16 @@
-# Complete cPanel Deployment Guide for TicketSystem
+# Complete cPanel Deployment Guide for TicketSystem with Neon PostgreSQL
 
-This comprehensive guide details how to deploy the **TicketSystem** application (comprising a **React/Vite Frontend** and an **Express/Node.js/Prisma Backend**) to a standard cPanel hosting environment.
+This comprehensive guide details how to deploy the **TicketSystem** application (comprising a **React/Vite Frontend** and an **Express/Node.js/Prisma Backend**) to a standard cPanel hosting environment using **Neon Serverless PostgreSQL** as the database.
 
-Since cPanel environments can differ, this guide addresses two main setup scenarios:
-1. **Separated Domains / Subdomains (Recommended)**: Running the Backend on an Express Node.js application (e.g., `api.yourdomain.com`) and deploying the Frontend as a static build in the main domain's document root (e.g., `yourdomain.com`).
-2. **Single Domain / Subfolders**: Running the Backend in a subfolder or custom port and the Frontend in the main domain root, utilizing URL rewriting via `.htaccess`.
+Since standard cPanel hosting often lacks native support for local PostgreSQL or limits database resources, **Neon (neon.tech)** is the absolute best, free, and highly-scalable cloud database option to pair with your cPanel hosting.
 
 ---
 
 ## Table of Contents
 1. [Prerequisites](#1-prerequisites)
-2. [Database Setup (PostgreSQL)](#2-database-setup-postgresql)
-3. [Backend Deployment](#3-backend-deployment)
-4. [Frontend Build & Deployment](#4-frontend-build--deployment)
+2. [Database Setup (Neon PostgreSQL)](#2-database-setup-neon-postgresql)
+3. [Backend Deployment on cPanel](#3-backend-deployment-on-cpanel)
+4. [Frontend Build & Deployment on cPanel](#4-frontend-build--deployment-on-cpanel)
 5. [Connecting Frontend and Backend](#5-connecting-frontend-and-backend)
 6. [Troubleshooting & Pro Tips](#6-troubleshooting--pro-tips)
 
@@ -23,144 +21,164 @@ Since cPanel environments can differ, this guide addresses two main setup scenar
 Before beginning, ensure you have:
 * **cPanel Access** with:
   * **"Setup Node.js App"** feature (typically powered by CloudLinux LVE/Passenger).
-  * **PostgreSQL Database** support (or a remote PostgreSQL instance like Neon, Supabase, or AWS RDS, since not all shared cPanel hosts offer local PostgreSQL).
-  * **File Manager** or **SSH Access** (recommended for easier command execution).
-* Node.js and npm installed locally for building the frontend.
-* Domain names/subdomains configured (e.g., `yourdomain.com` for Frontend and `api.yourdomain.com` for Backend).
+  * **File Manager** or **SSH Access** (recommended for running migrations easily).
+* **A Neon Account**: Register for a free account at [https://neon.tech](https://neon.tech).
+* Node.js and npm installed locally on your development machine (for building the frontend).
+* Domain names/subdomains configured:
+  * e.g., `yourdomain.com` for the Frontend.
+  * e.g., `api.yourdomain.com` (or `yourdomain.com/api`) for the Backend API.
 
 ---
 
-## 2. Database Setup (PostgreSQL)
+## 2. Database Setup (Neon PostgreSQL)
 
-Prisma ORM requires a PostgreSQL database.
+Neon provides a fully managed serverless PostgreSQL database. It integrates seamlessly with Prisma ORM.
 
-### Step 2.1: Create a PostgreSQL Database on cPanel
-If your cPanel host supports local PostgreSQL databases:
-1. Log into **cPanel** and search for **PostgreSQL Database Wizard**.
-2. Create a new database (e.g., `username_ticketsystem`).
-3. Create a new database user (e.g., `username_ticketuser`) with a strong password.
-4. Associate the user with the database and grant **All Privileges**.
+### Step 2.1: Create a Neon Project
+1. Log into your [Neon Console](https://console.neon.tech).
+2. Click **Create a Project**.
+3. Choose a project name (e.g., `TicketSystem`), select your preferred cloud region (e.g., US East, Europe, or Asia closest to your cPanel hosting servers), and click **Create Project**.
 
-### Step 2.2: Note Your Connection URL
-The connection string format is:
-```text
-postgresql://username_ticketuser:your_password@localhost:5432/username_ticketsystem?schema=public
-```
-*Note: If your host uses a non-standard port or hostname (e.g., a remote server/Supabase/Neon), replace `localhost:5432` with the appropriate hostname and port provided by your provider.*
+### Step 2.2: Obtain Connection Strings
+Once your project is created, you will see a connection string screen in the Neon dashboard.
+Prisma uses two URLs for serverless databases like Neon to optimize performance and handle schema changes:
+
+1. **Pooled Connection String (for standard runtime queries)**:
+   In your Neon Dashboard, select **Connection string** -> Choose **Prisma** or **Node.js** format. Make sure **Pooled connection** is **checked** (it appends `-pooler` to the host name).
+   * It looks like:
+     ```text
+     postgresql://alex_owner:password@ep-cool-butterfly-a5p656p1-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require
+     ```
+
+2. **Direct Connection String (for schema migrations)**:
+   Uncheck **Pooled connection**. This gives you the direct hostname to the database.
+   * It looks like:
+     ```text
+     postgresql://alex_owner:password@ep-cool-butterfly-a5p656p1.us-east-2.aws.neon.tech/neondb?sslmode=require
+     ```
 
 ---
 
-## 3. Backend Deployment
+## 3. Backend Deployment on cPanel
 
-cPanel usually runs Node.js applications using **Phusion Passenger**. Follow these steps to configure your Express backend.
+cPanel runs Node.js applications using **Phusion Passenger**. Follow these steps to configure your Express backend.
 
 ### Step 3.1: Prepare the Backend Files Locally
-Because compiling native binaries like `bcrypt` and generating Prisma client is environment-sensitive, you should prepare your files correctly.
-
-1. Create a ZIP file of the `backend/` folder on your local machine, **excluding** `node_modules` and the local `.env` file.
-2. Ensure you have the `prisma` files in `backend/prisma/` included.
+1. Create a ZIP file of the `backend/` folder on your local machine.
+2. **Exclude** the `node_modules` folder and your local `.env` file to keep the upload clean and prevent platform-specific build issues.
+3. Make sure the `prisma/` folder (containing `schema.prisma`) is included.
 
 ### Step 3.2: Upload Backend to cPanel
 1. Open cPanel's **File Manager**.
-2. Create a new directory outside of `public_html` (e.g., `/home/username/ticketsystem-backend`). This secures your source code and environment variables from direct web access.
+2. Create a new directory outside of `public_html` (e.g., `/home/username/ticketsystem-backend`). This isolates your backend server files and environment secrets securely.
 3. Upload and extract your Backend ZIP file into this directory.
 
 ### Step 3.3: Configure the Node.js Application in cPanel
 1. In cPanel, search for and open **Setup Node.js App**.
 2. Click **Create Application**.
 3. Configure the following fields:
-   * **Node.js version**: Select `v20.x` or the latest available version matching your local environment.
+   * **Node.js version**: Select `v20.x` or the closest version matching your local development environment.
    * **Application mode**: `Production`.
-   * **Application root**: The physical path of your uploaded backend files (e.g., `ticketsystem-backend`).
-   * **Application URL**: The domain/subdomain you dedicated to the API (e.g., `api.yourdomain.com` or `yourdomain.com/api`).
+   * **Application root**: The physical path to your uploaded backend (e.g., `ticketsystem-backend`).
+   * **Application URL**: The domain or subdomain you chose for the API (e.g., `api.yourdomain.com`).
    * **Application startup file**: Set to `server.js`.
-4. Click **Create**. The application will start, and cPanel will create a virtual environment for it.
+4. Click **Create**. The application virtual environment will be set up.
 
-### Step 3.4: Configure Environment Variables
-In the **Setup Node.js App** dashboard, scroll down to the **Environment variables** section and add:
-* `DATABASE_URL`: Your PostgreSQL connection string (see Step 2.2).
-* `JWT_SECRET`: A long, random secure key.
-* `PORT`: `5000` (or leave empty if Passenger handles the port binding automatically).
+### Step 3.4: Configure Environment Variables for Neon
+Scroll down to the **Environment variables** section in the **Setup Node.js App** dashboard and add the following keys:
+* `DATABASE_URL`: Set this to your **Pooled Connection String** from Neon.
+* `DIRECT_DATABASE_URL`: Set this to your **Direct Connection String** from Neon (Prisma requires a direct URL for schema migrations).
+* `JWT_SECRET`: A long, secure random key (used for authenticating users).
 * `NODE_ENV`: `production`
-* `CLOUDINARY_URL` (optional, if using file attachments via Cloudinary).
+* `PORT`: `5000` (or leave blank if managed automatically by Passenger).
+* `CLOUDINARY_URL` (optional, for handling file attachments).
 
-Alternatively, you can create and edit a `.env` file inside `/home/username/ticketsystem-backend` using the cPanel File Manager:
+Alternatively, you can create and edit a `.env` file inside `/home/username/ticketsystem-backend` using cPanel **File Manager**:
 ```env
-DATABASE_URL="postgresql://username_ticketuser:your_password@localhost:5432/username_ticketsystem?schema=public"
+DATABASE_URL="postgresql://alex_owner:password@ep-cool-butterfly-a5p656p1-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require"
+DIRECT_DATABASE_URL="postgresql://alex_owner:password@ep-cool-butterfly-a5p656p1.us-east-2.aws.neon.tech/neondb?sslmode=require"
 JWT_SECRET="your-super-secret-random-key"
-PORT=5000
 NODE_ENV=production
+PORT=5000
 ```
 
-### Step 3.5: Run Migrations and Generate Prisma Client
-To set up database tables, you must run migrations and generate the client.
+*Note: Update `backend/prisma/schema.prisma` datasource block to support directUrl if needed:*
+```prisma
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_DATABASE_URL")
+}
+```
+
+### Step 3.5: Run Migrations and Generate Prisma Client on Neon
+To create database tables and seed initial data in Neon, you must compile Prisma.
 
 #### Option A: Using SSH (Recommended)
 1. Log into your server via SSH.
-2. Enter the virtual environment created by cPanel (cPanel provides the activation command at the top of the "Setup Node.js App" page, which looks like: `source /home/username/nodevenv/ticketsystem-backend/20/bin/activate && cd /home/username/ticketsystem-backend`).
-3. Run the following commands:
+2. Enter the virtual environment using the command displayed in cPanel's Node.js panel (e.g., `source /home/username/nodevenv/ticketsystem-backend/20/bin/activate && cd /home/username/ticketsystem-backend`).
+3. Run the setup commands:
    ```bash
-   # Install dependencies
+   # 1. Install dependencies
    npm install
 
-   # Generate Prisma Client (configured to compile to custom path if needed)
-   npx prisma generate
-
-   # Run DB migrations
+   # 2. Run migrations to build the tables in Neon
    npx prisma migrate deploy
 
-   # Seed departments
+   # 3. Generate the Prisma Client
+   npx prisma generate
+
+   # 4. Seed database departments
    node scripts/seedDepartments.js
 
-   # Create admin user
+   # 5. Create the default admin user
    node scripts/createAdmin.js
    ```
 
-#### Option B: Without SSH (cPanel UI only)
-1. Go to **Setup Node.js App**.
-2. Click **Run npm install** button in the dashboard to install dependencies.
-3. To generate Prisma and seed data, you can add temporary scripts to `backend/package.json` under `"scripts"`:
+#### Option B: Without SSH (Using cPanel UI)
+1. In the **Setup Node.js App** page, click **Run npm install** to fetch and install packages.
+2. Open your backend's `package.json` inside the File Manager and append a custom script:
    ```json
-   "cpanel-setup": "prisma generate && prisma migrate deploy && node scripts/seedDepartments.js && node scripts/createAdmin.js"
+   "cpanel-setup": "prisma migrate deploy && prisma generate && node scripts/seedDepartments.js && node scripts/createAdmin.js"
    ```
-4. Save the file, return to the **Setup Node.js App** page, restart the app, and run the `cpanel-setup` script using the **Run JS script** feature. *Remove this script afterwards for security.*
+3. Save, go back to cPanel, and click the **Run JS script** button to run `cpanel-setup`. Remove this script from `package.json` once done.
 
 ---
 
-## 4. Frontend Build & Deployment
+## 4. Frontend Build & Deployment on cPanel
 
-The React/Vite frontend is built into static HTML, JS, and CSS files, which can be served efficiently directly by Apache/Nginx on cPanel.
+The React/Vite frontend is built into static HTML, CSS, and JS. It is extremely fast and can be served directly by Apache/Nginx.
 
 ### Step 4.1: Configure and Build Locally
-1. Navigate to the `frontend/` folder on your local machine.
-2. Edit or create `.env.production` or `.env` in the root of the `frontend/` folder:
+1. Open your local `frontend/` folder.
+2. Edit or create `.env.production` (or `.env` in the root of the `frontend/` folder):
    ```env
    VITE_API_BASE_URL=https://api.yourdomain.com
    VITE_APP_NAME="Hospital IT Support"
    VITE_APP_TITLE="IT Support Ticket System"
    ```
-   *(Ensure `VITE_API_BASE_URL` points exactly to your cPanel backend API domain or path configured in Step 3.3)*
-3. Run the build command in your local terminal:
+   *(Ensure `VITE_API_BASE_URL` points exactly to your cPanel backend API domain).*
+3. In your local terminal, build the project:
    ```bash
    npm install
    npm run build
    ```
-4. This will generate a production-ready static bundle inside the `frontend/dist/` directory.
+4. This compiles your assets and places them in `frontend/dist/`.
 
 ### Step 4.2: Upload Frontend to cPanel
-1. Create a ZIP archive of the contents of the `frontend/dist/` folder (not the folder itself, but the files inside it: `index.html`, `assets/`, etc.).
-2. Go to cPanel **File Manager** and navigate to your frontend target directory (usually `public_html` for your primary domain).
-3. Upload the ZIP file and extract it.
+1. Create a ZIP file of the *contents* of your `frontend/dist/` folder (e.g. `index.html` and `assets/` should be at the root of the ZIP).
+2. Go to cPanel **File Manager** -> **public_html** (or the document root of your subdomain/domain).
+3. Upload and extract the ZIP file.
 
 ---
 
 ## 5. Connecting Frontend and Backend
 
-### Step 5.1: Handling React Router SPAs (Crucial)
-Since React Router uses client-side routing, visiting a URL like `yourdomain.com/dashboard` directly will return a `404 Not Found` error from Apache. To fix this, you must configure a fallback rewrite rule.
+### Step 5.1: SPA Routing Rewrite Rule (`.htaccess`)
+Because React Router uses client-side routing, loading sub-pages like `yourdomain.com/dashboard` directly will trigger a `404 Not Found` error. Create an `.htaccess` file in `public_html` to delegate routing to `index.html`:
 
-1. Inside your frontend folder in `public_html`, look for or create a file named `.htaccess`.
-2. Add the following configuration to redirect all traffic to `index.html`:
+1. In the `public_html` directory, create a file named `.htaccess`.
+2. Paste the following configuration:
    ```apache
    <IfModule mod_rewrite.c>
      RewriteEngine On
@@ -171,10 +189,9 @@ Since React Router uses client-side routing, visiting a URL like `yourdomain.com
      RewriteRule . /index.html [L]
    </IfModule>
    ```
-3. Save the file.
 
-### Step 5.2: HTTPS Redirection (Recommended)
-To force all traffic through HTTPS, append this block to the top of your `.htaccess` file:
+### Step 5.2: Force HTTPS (Recommended)
+To force all web traffic to use secure SSL, append this rule to the top of your `.htaccess`:
 ```apache
 RewriteEngine On
 RewriteCond %{HTTPS} off
@@ -185,15 +202,16 @@ RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 
 ## 6. Troubleshooting & Pro Tips
 
-### 1. `bcrypt` compilation issues
-* **Symptom**: "Error: Cannot find module './bcrypt_node.node'" or similar binary mismatch.
-* **Solution**: `bcrypt` uses native C++ code which must be compiled on the server OS. If you uploaded `node_modules` from your local machine, delete `node_modules` on cPanel, log in via SSH, activate the virtual environment, and run `npm install` again. Alternatively, switch to `bcryptjs` if compilation issues persist.
+### 1. Prisma Client Generation Issues
+* **Symptom**: "PrismaClient is not defined" or "Prisma engines could not be loaded."
+* **Solution**: Ensure your cPanel hosting allocation has sufficient RAM (at least 512MB-1GB) to compile the native Prisma client during deployment. If memory is tight, you can run `npx prisma generate` locally, and upload the generated engine artifacts inside `/home/username/ticketsystem-backend/generated/`.
 
-### 2. Prisma Client Generation Issues
-* Ensure you run `npx prisma generate` within the exact Node.js virtual environment on cPanel. If you receive an execution error, make sure your cPanel account has sufficient memory (RAM) allocated (typically at least 512MB-1GB is needed for Prisma builds).
+### 2. CORS Errors
+* Ensure the backend's Express CORS middleware permits requests from your frontend domain. Ensure `backend/server.js` cors options accept incoming headers from `https://yourdomain.com`.
 
-### 3. API CORS Errors
-* Ensure the backend's Express CORS middleware is configured to accept requests from your frontend domain. In `backend/server.js`, check that `cors()` options permit `https://yourdomain.com`.
+### 3. Native `bcrypt` Module Mismatch
+* **Symptom**: Native compilation errors for `bcrypt` when start up.
+* **Solution**: Delete the backend `node_modules` on cPanel, log in via SSH, activate the cPanel Node.js virtual environment, and run `npm install` directly in SSH to compile `bcrypt` on the host machine. Alternatively, you can replace `bcrypt` with `bcryptjs` in `package.json` which is written in pure JavaScript and does not require native C++ compiling.
 
-### 4. Application Restart
-* After editing any file in the Backend (like `server.js` or `.env`), you must restart the Node.js application in cPanel (**Setup Node.js App** -> **Restart**) for changes to take effect. Alternatively, touch a file named `tmp/restart.txt` inside your backend root directory.
+### 4. Restarting your Server
+* Anytime you update environment variables or edit backend code on cPanel, you must restart the server. Navigate to **Setup Node.js App** in cPanel and click **Restart**, or create/touch a file named `tmp/restart.txt` inside your backend root directory.
