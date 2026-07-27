@@ -12,7 +12,8 @@ Since standard cPanel hosting often lacks native support for local PostgreSQL or
 3. [Backend Deployment on cPanel](#3-backend-deployment-on-cpanel)
 4. [Frontend Build & Deployment on cPanel](#4-frontend-build--deployment-on-cpanel)
 5. [Connecting Frontend and Backend](#5-connecting-frontend-and-backend)
-6. [Troubleshooting & Pro Tips](#6-troubleshooting--pro-tips)
+6. [Special Handling: Node.js 12 limitations & Broken NPM error](#6-special-handling-nodejs-12-limitations--broken-npm-error)
+7. [Troubleshooting & Pro Tips](#7-troubleshooting--pro-tips)
 
 ---
 
@@ -200,7 +201,69 @@ RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 
 ---
 
-## 6. Troubleshooting & Pro Tips
+## 6. Special Handling: Node.js 12 limitations & Broken NPM error
+
+If your cPanel's highest Node.js version is locked to **Node.js 12.22.9**, and you encounter the following error:
+```text
+/home/wamahosp/nodevenv/repositories/TicketSystem/backend/12/bin/npm: line 35: /opt/alt/alt-nodejs12/root/usr/bin/npm: No such file or directory
+```
+This means the server has a broken or missing global Node.js 12 symlink. Follow this strategy to completely bypass the cPanel limitations and run the latest Node.js v18 or v20 in your user space.
+
+### Step 6.1: Use a Custom Node.js Binary in your Home Directory (Zero Conflicts, Bypasses Provider Limits)
+Since you have SSH or a Terminal inside cPanel, you can download a standalone, pre-compiled modern version of Node.js directly into your user home directory. It does not require root privileges and runs flawlessly.
+
+1. **Log in via SSH** (or open the **Terminal** tool in cPanel).
+2. **Download Node.js v20** (Linux x64 binary) into your home directory:
+   ```bash
+   cd ~
+   wget https://nodejs.org/dist/v20.11.0/node-v20.11.0-linux-x64.tar.xz
+   ```
+3. **Extract the archive**:
+   ```bash
+   tar -xf node-v20.11.0-linux-x64.tar.xz
+   mv node-v20.11.0-linux-x64 node-v20
+   ```
+4. **Remove the downloaded archive to free up disk space**:
+   ```bash
+   rm -f node-v20.11.0-linux-x64.tar.xz
+   ```
+
+### Step 6.2: Configure path aliases for your Node.js v20
+To make the system use your custom Node.js v20 installation globally for your user profile:
+
+1. Open your `~/.bashrc` file in the File Manager (or run `nano ~/.bashrc` in the terminal).
+2. Append the following lines to the bottom of the file:
+   ```bash
+   export PATH=$HOME/node-v20/bin:$PATH
+   ```
+3. Save and close the file.
+4. Source the configuration to apply the change immediately:
+   ```bash
+   source ~/.bashrc
+   ```
+5. Confirm the version is now updated:
+   ```bash
+   node -v
+   # Should output: v20.11.0
+   npm -v
+   # Should output a modern NPM version (e.g., 10.x.x)
+   ```
+
+Now, when you compile Prisma and run DB migrations via SSH, it will use Node.js 20.11.0 and avoid the server-side Node 12 errors!
+
+### Step 6.3: Point cPanel’s Phusion Passenger to the Node v20 Binary
+To make sure the web application runs on the web server with your downloaded Node.js v20 instead of the server's Node.js 12:
+
+1. Open your backend root directory (e.g., `/home/wamahosp/repositories/TicketSystem/backend`).
+2. If cPanel has configured custom passenger parameters in an `.htaccess` inside that folder, or inside the parent directory, update the `PassengerNodePlayground` or `PassengerNode` path to point directly to:
+   ```text
+   /home/wamahosp/node-v20/bin/node
+   ```
+3. Alternatively, inside cPanel’s **Setup Node.js App**, set the custom Node binary path configuration if your host's cPanel interface exposes the Startup Script Binary option.
+
+---
+
+## 7. Troubleshooting & Pro Tips
 
 ### 1. Prisma Client Generation Issues
 * **Symptom**: "PrismaClient is not defined" or "Prisma engines could not be loaded."
